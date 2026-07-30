@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Team Work Tracker</title>
+<style>
+  :root{
+    --bg:#0f1115; --card:#171a21; --card2:#1e222b; --border:#2a2f3a;
+    --text:#e8eaed; --sub:#9aa0ac; --accent:#5b8cff; --green:#3fb950;
+    --amber:#e3a008; --red:#e05252; --pink:#d4537e;
+  }
+  *{box-sizing:border-box;}
+  body{
+    background:var(--bg); color:var(--text); font-family:-apple-system,Segoe UI,Roboto,sans-serif;
+    margin:0; padding:24px; max-width:1000px; margin:0 auto;
+  }
+  h1{font-size:20px; font-weight:600; margin:0 0 4px;}
+  .sub{color:var(--sub); font-size:13px; margin-bottom:20px;}
+  .tabs{display:flex; gap:8px; margin-bottom:20px; flex-wrap:wrap;}
+  .tab{
+    padding:8px 14px; border-radius:8px; border:1px solid var(--border);
+    background:var(--card); color:var(--sub); cursor:pointer; font-size:13px;
+  }
+  .tab.active{background:var(--accent); color:#fff; border-color:var(--accent);}
+  .card{
+    background:var(--card); border:1px solid var(--border); border-radius:12px;
+    padding:16px 18px; margin-bottom:14px;
+  }
+  label{display:block; font-size:12px; color:var(--sub); margin:10px 0 4px;}
+  input,select,textarea{
+    width:100%; background:var(--card2); border:1px solid var(--border); color:var(--text);
+    border-radius:6px; padding:8px 10px; font-size:14px; font-family:inherit;
+  }
+  textarea{min-height:60px; resize:vertical;}
+  button{
+    background:var(--accent); color:#fff; border:none; border-radius:6px;
+    padding:9px 16px; font-size:13px; cursor:pointer; margin-top:12px;
+  }
+  button.secondary{background:transparent; border:1px solid var(--border); color:var(--text);}
+  button.small{padding:5px 10px; font-size:12px; margin-top:0;}
+  .row{display:flex; gap:10px;}
+  .row > div{flex:1;}
+  .task{border-left:3px solid var(--border); padding:10px 12px; margin-bottom:10px; background:var(--card2); border-radius:0 8px 8px 0;}
+  .task.done{border-left-color:var(--green);}
+  .task.pending{border-left-color:var(--amber);}
+  .task-top{display:flex; justify-content:space-between; align-items:flex-start; gap:8px;}
+  .task-title{font-weight:600; font-size:14px;}
+  .meta{font-size:12px; color:var(--sub); margin-top:2px;}
+  .badge{font-size:11px; padding:2px 8px; border-radius:20px; white-space:nowrap;}
+  .badge.done{background:rgba(63,185,80,0.15); color:var(--green);}
+  .badge.pending{background:rgba(227,160,8,0.15); color:var(--amber);}
+  .desc{font-size:13px; color:var(--sub); margin-top:6px; white-space:pre-wrap;}
+  .updates{margin-top:8px; border-top:1px solid var(--border); padding-top:8px;}
+  .update{font-size:12px; margin-bottom:4px;}
+  .update b{color:var(--accent);}
+  .empty{color:var(--sub); font-size:13px; padding:20px 0; text-align:center;}
+  .filters{display:flex; gap:8px; margin-bottom:14px; flex-wrap:wrap;}
+  .filters select{width:auto; font-size:12px; padding:6px 10px;}
+  .resource{border-left:3px solid var(--pink); padding:10px 12px; margin-bottom:10px; background:var(--card2); border-radius:0 8px 8px 0;}
+  .whoami{font-size:12px; color:var(--sub); margin-bottom:10px;}
+  a{color:var(--accent);}
+</style>
+</head>
+<body>
+
+<h1>Team Work Tracker</h1>
+<div class="sub">One place to assign work, share resources, and see who's done what.</div>
+
+<div id="root"></div>
+
+<script>
+const CORE = ["Avyukt (Joint Sec, Digital & Content Head)", "Alisha (Founder)", "Gauri (PR)", "Anshika (PR Head)", "Shubra Didi (Content Head)"];
+const DEPARTMENTS = {
+  "PR": ["Gauri Khanna","Anshika","Gargee Jakhmola","Juman","ojasviii","Nirlov","Palak Kaura","Sana Khan"],
+  "Content & Digital": ["Shubra Didi","Aditya Bhaiyaa","akshita","Achint","Anushree","Hazel","Lakshya Juneja"],
+  "Core Team": CORE
+};
+const STRIKE_LIMIT = 3;
+
+let state = { view: "assign", who: null, tasks: [], resources: [], strikes: {} };
+
+async function load() {
+  try {
+    const t = await window.storage.get('tasks', true);
+    state.tasks = t ? JSON.parse(t.value) : [];
+  } catch(e) { state.tasks = []; }
+  try {
+    const r = await window.storage.get('resources', true);
+    state.resources = r ? JSON.parse(r.value) : [];
+  } catch(e) { state.resources = []; }
+  try {
+    const s = await window.storage.get('strikes', true);
+    state.strikes = s ? JSON.parse(s.value) : {};
+  } catch(e) { state.strikes = {}; }
+  await checkDeadlines();
+  render();
+}
+
+async function saveTasks() {
+  await window.storage.set('tasks', JSON.stringify(state.tasks), true);
+}
+async function saveResources() {
+  await window.storage.set('resources', JSON.stringify(state.resources), true);
+}
+async function saveStrikes() {
+  await window.storage.set('strikes', JSON.stringify(state.strikes), true);
+}
+
+async function checkDeadlines() {
+  const today = new Date().toISOString().slice(0,10);
+  let changed = false;
+  state.tasks.forEach(t => {
+    if (t.due && t.due < today && t.status !== 'done' && !t.strikeGiven && t.assignee) {
+      t.strikeGiven = true;
+      const bn = baseName(t.assignee);
+      state.strikes[bn] = (state.strikes[bn] || 0) + 1;
+      t.updates.push({by: "System", msg: `Deadline missed — strike issued (${state.strikes[bn]}/${STRIKE_LIMIT}).`, at: new Date().toISOString()});
+      changed = true;
+    }
+  });
+  if (changed) { await saveTasks(); await saveStrikes(); }
+}
+
+window.adjustStrike = async function(name, delta) {
+  const bn = baseName(name);
+  state.strikes[bn] = Math.max(0, (state.strikes[bn] || 0) + delta);
+  await saveStrikes();
+  render();
+}
+
+function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2,7); }
+
+function allNames() {
+  return Object.values(DEPARTMENTS).flat();
+}
+
+function whoPicker() {
+  if (state.who) {
+    return `<div class="whoami">Signed in as <b>${state.who}</b> — <a href="#" onclick="changeWho();return false;">switch</a></div>`;
+  }
+  const names = allNames();
+  return `
+    <div class="card">
+      <label>Who are you?</label>
+      <select id="whoSelect">
+        <option value="">Select your name…</option>
+        ${names.map(n => `<option value="${n}">${n}</option>`).join('')}
+      </select>
+      <button onclick="setWho()">Continue</button>
+    </div>`;
+}
+
+window.setWho = function() {
+  const v = document.getElementById('whoSelect').value;
+  if (!v) return;
+  state.who = v;
+  render();
+}
+window.changeWho = function() { state.who = null; render(); }
+
+function baseName(name) { return name.split(' (')[0]; }
+function isCore(name) {
+  if (!name) return false;
+  return CORE.some(c => baseName(c) === baseName(name));
+}
+
+function tabs() {
+  const items = [
+    ["assign","Assign work"],
+    ["myTasks","My tasks"],
+    ["overview","Team overview"],
+    ["resources","Resources / uploads"]
+  ];
+  return `<div class="tabs">${items.map(([k,l]) =>
+    `<div class="tab ${state.view===k?'active':''}" onclick="setView('${k}')">${l}</div>`
+  ).join('')}</div>`;
+}
+window.setView = function(v) { state.view = v; render(); }
+
+function assignView() {
+  if (!isCore(state.who)) {
+    return `<div class="card">Only core team members can assign work here. Switch to My tasks to see what's assigned to you.</div>`;
+  }
+  const names = allNames();
+  return `
+    <div class="card">
+      <label>Task title</label>
+      <input id="t_title" placeholder="e.g. Draft Instagram caption for Saturday post">
+      <div class="row">
+        <div>
+          <label>Department</label>
+          <select id="t_dept">
+            ${Object.keys(DEPARTMENTS).map(d => `<option>${d}</option>`).join('')}
+          </select>
+        </div>
+        <div>
+          <label>Assign to</label>
+          <select id="t_assignee">
+            <option value="">Anyone in department</option>
+            ${names.map(n => `<option>${n}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <label>Details / instructions</label>
+      <textarea id="t_desc" placeholder="What needs to be done, links, deadline notes…"></textarea>
+      <label>Due date (optional)</label>
+      <input id="t_due" type="date">
+      <button onclick="createTask()">Assign task</button>
+    </div>
+    <div class="filters">
+      <select id="f_dept" onchange="render()">
+        <option value="">All departments</option>
+        ${Object.keys(DEPARTMENTS).map(d => `<option ${state.filterDept===d?'selected':''}>${d}</option>`).join('')}
+      </select>
+    </div>
+    ${renderTaskList(state.tasks, true)}
+  `;
+}
+
+window.createTask = async function() {
+  const title = document.getElementById('t_title').value.trim();
+  if (!title) return;
+  const task = {
+    id: uid(),
+    title,
+    department: document.getElementById('t_dept').value,
+    assignee: document.getElementById('t_assignee').value || null,
+    description: document.getElementById('t_desc').value.trim(),
+    due: document.getElementById('t_due').value || null,
+    assignedBy: state.who,
+    createdAt: new Date().toISOString(),
+    status: "pending",
+    updates: []
+  };
+  state.tasks.unshift(task);
+  await saveTasks();
+  render();
+}
+
+window.markDone = async function(id, msg) {
+  const task = state.tasks.find(t => t.id === id);
+  if (!task) return;
+  task.status = "done";
+  task.updates.push({by: state.who, msg: msg || "Marked as done", at: new Date().toISOString()});
+  await saveTasks();
+  render();
+}
+
+window.addUpdate = async function(id) {
+  const input = document.getElementById('upd_'+id);
+  const msg = input.value.trim();
+  if (!msg) return;
+  const task = state.tasks.find(t => t.id === id);
+  task.updates.push({by: state.who, msg, at: new Date().toISOString()});
+  await saveTasks();
+  render();
+}
+
+function fmtDate(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return d.toLocaleDateString('en-IN', {day:'numeric', month:'short'});
+}
+
+function renderTaskList(tasks, coreView) {
+  let filtered = tasks;
+  const fd = document.getElementById('f_dept');
+  const filterDept = fd ? fd.value : '';
+  if (filterDept) filtered = filtered.filter(t => t.department === filterDept);
+  if (!filtered.length) return `<div class="empty">No tasks yet.</div>`;
+  return filtered.map(t => `
+    <div class="task ${t.status}">
+      <div class="task-top">
+        <div>
+          <div class="task-title">${t.title}</div>
+          <div class="meta">${t.department}${t.assignee ? ' · ' + t.assignee : ' · open to anyone'} · by ${t.assignedBy}${t.due ? ' · due ' + fmtDate(t.due) : ''}</div>
+        </div>
+        <span class="badge ${t.status}">${t.status === 'done' ? 'Done' : 'Pending'}</span>
+      </div>
+      ${t.description ? `<div class="desc">${t.description}</div>` : ''}
+      ${t.updates.length ? `<div class="updates">${t.updates.map(u => `<div class="update"><b>${u.by}</b> · ${fmtDate(u.at)}: ${u.msg}</div>`).join('')}</div>` : ''}
+    </div>
+  `).join('');
+}
+
+function myTasksView() {
+  const mine = state.tasks.filter(t => t.assignee === state.who || (!t.assignee && !isCore(state.who)));
+  if (!mine.length) return `<div class="empty">No tasks assigned to you yet.</div>`;
+  return mine.map(t => `
+    <div class="task ${t.status}">
+      <div class="task-top">
+        <div>
+          <div class="task-title">${t.title}</div>
+          <div class="meta">${t.department} · by ${t.assignedBy}${t.due ? ' · due ' + fmtDate(t.due) : ''}</div>
+        </div>
+        <span class="badge ${t.status}">${t.status === 'done' ? 'Done' : 'Pending'}</span>
+      </div>
+      ${t.description ? `<div class="desc">${t.description}</div>` : ''}
+      ${t.updates.length ? `<div class="updates">${t.updates.map(u => `<div class="update"><b>${u.by}</b> · ${fmtDate(u.at)}: ${u.msg}</div>`).join('')}</div>` : ''}
+      ${t.status !== 'done' ? `
+        <div class="row" style="margin-top:8px;">
+          <input id="upd_${t.id}" placeholder="Update or note (optional)">
+        </div>
+        <button class="small" onclick="addUpdate('${t.id}')">Add update</button>
+        <button class="small" onclick="markDone('${t.id}', document.getElementById('upd_${t.id}').value)">Mark done</button>
+      ` : ''}
+    </div>
+  `).join('');
+}
+
+function overviewView() {
+  const total = state.tasks.length;
+  const done = state.tasks.filter(t => t.status === 'done').length;
+  const byDept = {};
+  Object.keys(DEPARTMENTS).forEach(d => byDept[d] = {total:0, done:0});
+  state.tasks.forEach(t => { if(byDept[t.department]) { byDept[t.department].total++; if(t.status==='done') byDept[t.department].done++; } });
+  const names = allNames().filter(n => !isCore(n));
+  return `
+    <div class="card">
+      <div style="font-size:13px; color:var(--sub); margin-bottom:8px;">Overall: ${done}/${total} tasks done</div>
+      ${Object.entries(byDept).map(([d,s]) => `
+        <div style="margin-bottom:6px; font-size:13px;">${d}: ${s.done}/${s.total} done</div>
+      `).join('')}
+    </div>
+    <div class="card">
+      <div style="font-weight:600; font-size:14px; margin-bottom:10px;">Strikes (missed deadlines)</div>
+      ${names.map(n => {
+        const bn = baseName(n);
+        const count = state.strikes[bn] || 0;
+        const color = count >= STRIKE_LIMIT ? 'var(--red)' : count === STRIKE_LIMIT-1 ? 'var(--amber)' : 'var(--sub)';
+        return `
+        <div style="display:flex; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px solid var(--border); font-size:13px;">
+          <div>${n}${count >= STRIKE_LIMIT ? ' <span class="badge pending" style="background:rgba(224,82,82,0.15); color:var(--red);">Removal recommended</span>' : ''}</div>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <span style="color:${color}; font-weight:600;">${count}/${STRIKE_LIMIT}</span>
+            ${isCore(state.who) ? `
+              <button class="small secondary" onclick="adjustStrike('${n}', -1)">-1</button>
+              <button class="small secondary" onclick="adjustStrike('${n}', 1)">+1</button>
+            ` : ''}
+          </div>
+        </div>`;
+      }).join('')}
+    </div>
+    <div class="filters">
+      <select id="f_dept" onchange="render()">
+        <option value="">All departments</option>
+        ${Object.keys(DEPARTMENTS).map(d => `<option ${state.filterDept===d?'selected':''}>${d}</option>`).join('')}
+      </select>
+    </div>
+    ${renderTaskList(state.tasks)}
+  `;
+}
+
+function resourcesView() {
+  const canPost = isCore(state.who);
+  return `
+    ${canPost ? `
+    <div class="card">
+      <label>Title</label>
+      <input id="r_title" placeholder="e.g. This week's brand guidelines / caption bank">
+      <label>Department</label>
+      <select id="r_dept">
+        <option>All</option>
+        ${Object.keys(DEPARTMENTS).map(d => `<option>${d}</option>`).join('')}
+      </select>
+      <label>Notes / link</label>
+      <textarea id="r_body" placeholder="Paste a Drive/Canva link, or write the content directly here."></textarea>
+      <button onclick="postResource()">Upload / share</button>
+    </div>` : ''}
+    ${state.resources.length ? state.resources.map(r => `
+      <div class="resource">
+        <div class="task-title">${r.title}</div>
+        <div class="meta">${r.department} · by ${r.by} · ${fmtDate(r.at)}</div>
+        <div class="desc">${r.body}</div>
+      </div>
+    `).join('') : `<div class="empty">No resources shared yet.</div>`}
+  `;
+}
+
+window.postResource = async function() {
+  const title = document.getElementById('r_title').value.trim();
+  if (!title) return;
+  state.resources.unshift({
+    id: uid(), title,
+    department: document.getElementById('r_dept').value,
+    body: document.getElementById('r_body').value.trim(),
+    by: state.who, at: new Date().toISOString()
+  });
+  await saveResources();
+  render();
+}
+
+function render() {
+  const root = document.getElementById('root');
+  if (!state.who) { root.innerHTML = whoPicker(); return; }
+  let body = '';
+  if (state.view === 'assign') body = assignView();
+  else if (state.view === 'myTasks') body = myTasksView();
+  else if (state.view === 'overview') body = overviewView();
+  else if (state.view === 'resources') body = resourcesView();
+  root.innerHTML = whoPicker() + tabs() + body;
+}
+
+load();
+</script>
+</body>
+</html>
